@@ -1,0 +1,251 @@
+name: langflow
+tags:
+- user
+description: Visual low-code platform to build, test and deploy AI-agent workflows and LLM apps as REST APIs or MCP servers.
+schema_version: 1
+version: "{{ version }}"
+api_version: v1
+requirements:
+  core:
+    from_version: 0.6.8
+  ecosystem_realm:
+    from_version: 0.6.8
+imports:
+  var_default_cores:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_cores
+  var_default_ram:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_ram
+  core_lb:
+    element: $core
+    kind: resource
+    link: $core.network.lb.$core_lb
+  var_realm_ingress_ipv4:
+    element: $ecosystem_realm
+    link: $core.vs.variables.$realm_ingress_ipv4
+    kind: resource
+resources:
+  $core.compute.nodes:
+    langflow_node:
+      name: langflow
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cores: $langflow.imports.$var_default_cores:value
+      ram: $langflow.imports.$var_default_ram:value
+      disk_spec:
+        kind: disks
+        disks:
+        - size: 12
+          image: "{{ images.langflow }}"
+          label: root
+        - size: $core.vs.variables.$langflow_data_disk_size:value
+          label: data
+  $core.vs.variables:
+    langflow_realm_ingress_ipv4:
+      name: langflow_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    langflow_realm_public_scheme:
+      name: langflow_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    langflow_realm_public_record:
+      name: langflow_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+      tags:
+      - user
+    langflow_data_disk_size:
+      name: langflow_data_disk_size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+  $core.vs.values:
+    langflow_realm_ingress_ipv4:
+      name: langflow_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$langflow_realm_ingress_ipv4:uuid
+      value: $langflow.imports.$var_realm_ingress_ipv4:value
+    langflow_realm_public_scheme:
+      name: langflow_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$langflow_realm_public_scheme:uuid
+      value: https
+    langflow_realm_public_record:
+      name: langflow_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$langflow_realm_public_record:uuid
+      value: langflow
+    langflow_data_disk_size:
+      name: langflow data disk size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      value: 10
+      variable: $core.vs.variables.$langflow_data_disk_size:uuid
+  $core.config.configs:
+    langflow_env:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      path: /etc/langflow/langflow.env
+      target:
+        kind: node
+        node: $core.compute.nodes.$langflow_node:uuid
+      owner: root
+      group: app
+      mode: '0640'
+      on_change:
+        kind: shell
+        command: systemctl restart 'exordos_srv_langflow-*'
+      body:
+        kind: text
+        content: |
+          f"
+          # External domain for this Langflow instance. null means no external domain; the address the realm publishes is available to the app as EXORDOS_PUBLIC_URL.
+          # domain: the deployer's own domain - none yet; the address the realm publishes the application at is EXORDOS_PUBLIC_URL.
+          # Bind address. Keep 0.0.0.0 so the realm load balancer can reach the server; the app defaults to localhost.
+          LANGFLOW_HOST=0.0.0.0
+          # TCP port the API and web UI are served on (both share one port).
+          LANGFLOW_PORT=7860
+          # Number of Gunicorn/Uvicorn worker processes. With the default in-process job queue keep this at 1.
+          LANGFLOW_WORKERS=1
+          # Log verbosity: critical, error, warning, info or debug.
+          LANGFLOW_LOG_LEVEL=info
+          # Path prefix a reverse proxy strips. Left out: the realm serves this element at the root of its own address, so there is no prefix to strip.
+          # User name of the administrator account created on first start.
+          LANGFLOW_SUPERUSER=langflow
+          # Bypasses authentication entirely. Leave false; enabling it exposes the instance unauthenticated.
+          LANGFLOW_AUTO_LOGIN=false
+          # Writable persistent directory holding the SQLite database, generated keys, uploads, knowledge bases and logs.
+          LANGFLOW_CONFIG_DIR=/var/lib/langflow
+          # Knowledge bases default to ~/.langflow, which is on the root disk and lost on every update; keep them with the rest of the state.
+          LANGFLOW_KNOWLEDGE_BASES_DIR=/var/lib/langflow/knowledge_bases
+          # The Alembic migration log defaults to a file under CONFIG_DIR that nothing rotates; send it to the journal instead.
+          LANGFLOW_ALEMBIC_LOG_TO_STDOUT=true
+          # Allowed CORS origins for the API. The bundled SPA is same-origin, so this only matters for external API callers; it can be pinned to the public origin (EXORDOS_PUBLIC_URL).
+          LANGFLOW_CORS_ORIGINS='*'
+          # Public origin used in generated MCP server URLs: the address the realm publishes, so it is right on a managed realm and on a local stand alike.
+          LANGFLOW_MCP_BASE_URL='{$core.vs.variables.$langflow_realm_public_scheme:value}://{$core.dns.domains.records.$langflow_dns:full_name}'
+          # Allow public self-registration through POST /api/v1/users/. Set false if only the admin provisions accounts.
+          LANGFLOW_ENABLE_SIGNUP=true
+          # Whether newly signed-up accounts are active immediately or need admin approval.
+          LANGFLOW_NEW_USER_IS_ACTIVE=false
+          # Requests per minute allowed per authenticated caller on the limited endpoints. Raise for real API usage.
+          LANGFLOW_RATE_LIMIT_PER_MINUTE=5
+          # Store the SQLite file in LANGFLOW_CONFIG_DIR. The product default (false) puts it inside the installed package, which the image overwrites on every update.
+          LANGFLOW_SAVE_DB_IN_CONFIG_DIR=true
+          # Read client IPs from X-Forwarded-For. The realm load balancer is a trusted proxy; left false, every user shares one rate-limit bucket.
+          LANGFLOW_RATE_LIMIT_TRUST_PROXY=true
+          # Switched off (the plan's dependencies): Application database (flows, users, credentials).
+          # LANGFLOW_DATABASE_URL: left unset - off without it.
+          # Switched off (the plan's dependencies): Redis cache backend.
+          # LANGFLOW_CACHE_TYPE: left unset - off without it.
+          # Switched off (the plan's dependencies): Redis job queue for multi-worker event delivery.
+          # LANGFLOW_JOB_QUEUE_TYPE: left unset - off without it.
+          # Switched off (the plan's dependencies): Celery worker with RabbitMQ broker and Redis result backend.
+          # LANGFLOW_CELERY_ENABLED: left unset - off without it.
+          # Switched off (the plan's dependencies): S3-compatible object storage.
+          # LANGFLOW_STORAGE_TYPE: left unset - off without it.
+          # Switched off (the plan's dependencies): Outbound usage telemetry (Segment) and error reporting (Sentry).
+          LANGFLOW_DO_NOT_TRACK=true
+          # LANGFLOW_SENTRY_DSN: left unset - off without it.
+          # Switched off (the plan's dependencies): Langflow Store (hosted community component gallery at https://api.langflow.store).
+          # LANGFLOW_STORE is the app's own switch for the gallery; the URLs are cleared too so nothing reaches out even if a caller hits the store endpoints directly.
+          LANGFLOW_STORE=false
+          LANGFLOW_STORE_URL=''
+          LANGFLOW_DOWNLOAD_WEBHOOK_URL=''
+          LANGFLOW_LIKE_WEBHOOK_URL=''
+          # Key used to sign JWTs and encrypt stored credentials. Left to the app: with no value it
+          # generates a url-safe-base64 key once and keeps it in LANGFLOW_CONFIG_DIR/secret_key,
+          # which is on the data disk, so it survives restarts and updates like the database.
+          # A realm password is not usable here: any LANGFLOW_SECRET_KEY of 32 characters or more
+          # must base64-decode to exactly 32 bytes (langflow.services.auth.utils.ensure_fernet_key),
+          # which a hex secret does not, and credential encryption then fails at first use.
+          LANGFLOW_SUPERUSER_PASSWORD='{$core.secret.passwords.$langflow_secret_langflow_superuser_password:value}'
+          # The address users open the application at, as the realm publishes it: its base URL, allowed hosts and origins.
+          EXORDOS_PUBLIC_URL='{$core.vs.variables.$langflow_realm_public_scheme:value}://{$core.dns.domains.records.$langflow_dns:full_name}'
+          "
+  $core.em.services:
+    langflow_langflow:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: langflow-langflow
+      path: /usr/local/libexec/elementizer/langflow/run.sh . langflow run
+      user: app
+      target:
+        kind: node
+        node: $core.compute.nodes.$langflow_node:uuid
+      service_type:
+        kind: simple
+        count: 1
+      target_status: enabled
+  $langflow.imports.$core_lb.backend_pools:
+    langflow_ui_pool:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $langflow.imports.$core_lb:uuid
+      endpoints:
+      - kind: host
+        host: $core.compute.nodes.$langflow_node:default_network:ipv4
+        port: 7860
+        weight: 1
+  $core.dns.domains.records:
+    langflow_dns:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      domain: b8617d7e-7ad0-4bd3-9cf4-4ee2b7a886b8
+      type: A
+      record:
+        kind: A
+        name: $core.vs.variables.$langflow_realm_public_record:value
+        address: $core.vs.variables.$langflow_realm_ingress_ipv4:value
+  $langflow.imports.$core_lb.vhosts:
+    langflow_http:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $langflow.imports.$core_lb:uuid
+      domains:
+      - $core.dns.domains.records.$langflow_dns:full_name
+      protocol: http
+      port: 80
+  $core.network.lb.$core_lb.vhosts.$langflow_http.routes:
+    langflow_ui_route:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $core.network.lb.$core_lb.vhosts.$langflow_http:uuid
+      condition:
+        kind: prefix
+        value: /
+        allowed_ips:
+        - 0.0.0.0/0
+        actions:
+        - kind: backend
+          pool: $core.network.lb.$core_lb.backend_pools.$langflow_ui_pool:uuid
+          protocol:
+            kind: http
+        modifiers:
+        - kind: auto_header
+          headers:
+          - Host
+          - X-Forwarded-For
+          - X-Forwarded-Port
+          - X-Forwarded-Proto
+          - X-Forwarded-Prefix
+  $core.secret.passwords:
+    langflow_secret_langflow_superuser_password:
+      name: langflow_secret_langflow_superuser_password
+      description: langflow LANGFLOW_SUPERUSER_PASSWORD
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+exports:
+  var_langflow_realm_ingress_ipv4:
+    link: $core.vs.variables.$langflow_realm_ingress_ipv4
+  var_langflow_realm_public_scheme:
+    link: $core.vs.variables.$langflow_realm_public_scheme
+  var_langflow_realm_public_record:
+    link: $core.vs.variables.$langflow_realm_public_record
+  elementizer_publication_pool_langflow_ui_pool:
+    link: $core.network.lb.$core_lb.backend_pools.$langflow_ui_pool
